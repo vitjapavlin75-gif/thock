@@ -27,6 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var tap: CFMachPort?
     var retryTimer: Timer?
     var held = Set<Int>()
+    var stats: TypingStats { model.stats }
+    let speedPanel = FloatingPanel(size: NSSize(width: 260, height: 44))
+    let recordPanel = FloatingPanel(size: NSSize(width: 300, height: 90))
+    var hideSpeed: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         if let id = Bundle.main.bundleIdentifier,
@@ -34,7 +38,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.terminate(nil); return
         }
         NSApp.setActivationPolicy(.accessory)
-        model.onChange = { [weak self] in self?.updateIcon() }
+        model.onChange = { [weak self] in self?.updateIcon(); self?.updateSpeedPanel() }
+        model.cleaner.onChange = { [weak self] in self?.updateIcon() }
+        speedPanel.contentView = NSHostingView(rootView: SpeedPill(stats: stats))
+        stats.onActivity = { [weak self] in self?.typingActivity() }
+        stats.onRecord = { [weak self] wpm in self?.celebrate(wpm) }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()
@@ -74,7 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if tap != nil { return true }
         // Without Input Monitoring a tap can still be created, but macOS sends it no keys.
         guard CGPreflightListenEventAccess() else { return false }
-        let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
+        let mask = [CGEventType.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp]
+            .reduce(0) { $0 | (1 << $1.rawValue) }
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
                                         eventsOfInterest: CGEventMask(mask), callback: tapCallback,
                                         userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
@@ -88,13 +97,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func handle(_ type: CGEventType, _ event: CGEvent) {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return
+        }
+        if model.cleaner.active { return }        // quiet while the keyboard is locked for cleaning
         let enabled = model.enabled, releaseSounds = model.releaseSounds
         switch type {
-        case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        case .leftMouseDown, .rightMouseDown:
+            if enabled, model.trackpadSounds { player.play(keyCode: mouseKeyCode, up: false) }
+        case .leftMouseUp, .rightMouseUp:
+            if enabled, model.trackpadSounds, releaseSounds { player.play(keyCode: mouseKeyCode, up: true) }
         case .keyDown:
-            guard enabled, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return }
+            guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return }
             let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
+            stats.keyDown(countsAsLetter: [.normal, .space, .enter].contains(kind(for: code)))
+            guard enabled else { return }
             held.insert(code)
             player.play(keyCode: code, up: false)
         case .keyUp:
@@ -113,6 +131,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         default: break
         }
+    }
+
+    // MARK: typing speed and records
+
+    func typingActivity() {
+        guard model.showSpeed else { return }
+        if speedPanel.alphaValue < 0.05 { speedPanel.placeBottomRight(); speedPanel.fade(to: 1) }
+        hideSpeed?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.speedPanel.fade(to: 0, duration: 0.6) }
+        hideSpeed = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
+    }
+
+    func updateSpeedPanel() {
+        if !model.showSpeed { hideSpeed?.cancel(); speedPanel.fade(to: 0) }
+    }
+
+    func celebrate(_ wpm: Int) {
+        guard model.celebrateRecords else { return }
+        recordPanel.contentView = NSHostingView(rootView: RecordToast(wpm: wpm))
+        recordPanel.placeBottomRight(margin: 66)
+        recordPanel.fade(to: 1)
+        NSSound(named: "Glass")?.play()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.recordPanel.fade(to: 0, duration: 0.6) }
     }
 
     // MARK: settings window
@@ -167,6 +209,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(i)
         }
         menu.addItem(.separator())
+        let speed = NSMenuItem(title: "\(stats.tapsToday.formatted()) keys today · best \(stats.best) wpm", action: nil, keyEquivalent: "")
+        speed.isEnabled = false
+        menu.addItem(speed)
+        let pill = item("Show Typing Speed on Screen", #selector(toggleSpeed))
+        pill.state = model.showSpeed ? .on : .off
+        menu.addItem(pill)
+        let tp = item("Trackpad Click Sounds", #selector(toggleTrackpad))
+        tp.state = model.trackpadSounds ? .on : .off
+        menu.addItem(tp)
+        menu.addItem(item("Clean My Keyboard (1 minute)", #selector(cleanKeyboard)))
+        menu.addItem(.separator())
         menu.addItem(item("Settings…", #selector(showSettings), key: ","))
         menu.addItem(item("Quit Thock", #selector(quit), key: "q"))
     }
@@ -178,6 +231,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func toggleEnabled() { model.enabled.toggle() }
+    @objc func toggleSpeed() { model.showSpeed.toggle() }
+    @objc func toggleTrackpad() { model.trackpadSounds.toggle() }
+    @objc func cleanKeyboard() { model.cleaner.start() }
     @objc func quit() { NSApp.terminate(nil) }
 
     @objc func choosePack(_ sender: NSMenuItem) {
@@ -208,7 +264,7 @@ func renderDemos(to dir: String) {
         var out = [Float](repeating: 0, count: Int((steps.last!.time + 1.6) * Double(sampleRate)))
         for s in steps {
             guard let set = (s.up ? bank.up : bank.down)[kind(for: s.code)] else { continue }
-            let snd = set[abs(s.code * 5 + 3) % set.count]
+            let snd = set[p.variant(for: s.code, count: set.count)]
             let off = Int(s.time * Double(sampleRate))
             for i in 0..<snd.count where off + i < out.count { out[off + i] += snd[i] * 0.6 }
         }

@@ -7,6 +7,8 @@ import ServiceManagement
 @MainActor
 final class ThockModel: ObservableObject {
     let player: Player
+    let stats = TypingStats()
+    let cleaner = KeyboardCleaner()
     private let defaults = UserDefaults.standard
     var onChange: (() -> Void)?
 
@@ -21,6 +23,9 @@ final class ThockModel: ObservableObject {
     @Published var volume: Double { didSet { player.volume = Float(volume); defaults.set(volume, forKey: "volume") } }
     @Published var releaseSounds: Bool { didSet { defaults.set(releaseSounds, forKey: "release") } }
     @Published var stereo: Bool { didSet { player.stereo = stereo; defaults.set(stereo, forKey: "stereo") } }
+    @Published var trackpadSounds: Bool { didSet { defaults.set(trackpadSounds, forKey: "trackpad") } }
+    @Published var showSpeed: Bool { didSet { defaults.set(showSpeed, forKey: "showSpeed"); onChange?() } }
+    @Published var celebrateRecords: Bool { didSet { defaults.set(celebrateRecords, forKey: "records") } }
     @Published var startAtLogin = SMAppService.mainApp.status == .enabled
     @Published var listening = false
 
@@ -31,6 +36,9 @@ final class ThockModel: ObservableObject {
         volume = defaults.object(forKey: "volume") as? Double ?? 0.6
         releaseSounds = defaults.object(forKey: "release") as? Bool ?? true
         stereo = defaults.object(forKey: "stereo") as? Bool ?? true
+        trackpadSounds = defaults.object(forKey: "trackpad") as? Bool ?? true
+        showSpeed = defaults.object(forKey: "showSpeed") as? Bool ?? true
+        celebrateRecords = defaults.object(forKey: "records") as? Bool ?? true
         player.volume = Float(volume)
         player.stereo = stereo
         player.load(Bank(pack))
@@ -71,34 +79,45 @@ struct SettingsView: View {
             header
             if !model.listening { permissionBanner }
 
-            section("Sound") {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    ForEach(Pack.allCases, id: \.self) { packCard($0) }
-                }
-            }
-
-            section("Volume") {
-                HStack(spacing: 10) {
-                    Image(systemName: "speaker.fill").foregroundStyle(.secondary)
-                    Slider(value: $model.volume, in: 0...1) { editing in
-                        if !editing { model.player.play(keyCode: 3, up: false) }
+            HStack(alignment: .top, spacing: 28) {
+                // Left: how it sounds
+                VStack(alignment: .leading, spacing: 20) {
+                    section("Sound") {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(Pack.allCases, id: \.self) { packCard($0) }
+                        }
                     }
-                    Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
+                    section("Volume") {
+                        HStack(spacing: 10) {
+                            Image(systemName: "speaker.fill").foregroundStyle(.secondary)
+                            Slider(value: $model.volume, in: 0...1) { editing in
+                                if !editing { model.player.play(keyCode: 3, up: false) }
+                            }
+                            Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
+                        }
+                    }
+                    TextField("Type here to try it…", text: $tryText)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.large)
                 }
-            }
+                .frame(width: 330)
 
-            section("Options") {
-                VStack(spacing: 10) {
-                    switchRow("Sound when keys come back up", $model.releaseSounds)
-                    switchRow("Stereo: left keys sound on the left", $model.stereo)
-                    switchRow("Start Thock when I log in",
-                              Binding(get: { model.startAtLogin }, set: { model.setStartAtLogin($0) }))
+                // Right: options, typing speed, cleaning
+                VStack(alignment: .leading, spacing: 20) {
+                    section("Options") {
+                        VStack(spacing: 9) {
+                            switchRow("Trackpad clicks make a sound", $model.trackpadSounds)
+                            switchRow("Sound when keys come back up", $model.releaseSounds)
+                            switchRow("Stereo: left keys sound left", $model.stereo)
+                            switchRow("Start Thock when I log in",
+                                      Binding(get: { model.startAtLogin }, set: { model.setStartAtLogin($0) }))
+                        }
+                    }
+                    TypingCard(model: model, stats: model.stats)
+                    CleanCard(cleaner: model.cleaner)
                 }
+                .frame(width: 300)
             }
-
-            TextField("Type here to try it…", text: $tryText)
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.large)
 
             HStack {
                 Text("Open Thock again any time to get back here.")
@@ -108,7 +127,6 @@ struct SettingsView: View {
             }
         }
         .padding(24)
-        .frame(width: 460)
     }
 
     private var header: some View {
@@ -161,13 +179,14 @@ struct SettingsView: View {
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(p.name).font(.body.weight(.semibold))
-                    Text(p.blurb).font(.caption).foregroundStyle(.secondary)
+                    Text(p.blurb).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
                 if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 10)
                 .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05)))
             .overlay(RoundedRectangle(cornerRadius: 10)
@@ -177,19 +196,69 @@ struct SettingsView: View {
         .buttonStyle(.plain)
         .help(selected ? "Play the preview again" : "Use this sound")
     }
+}
 
-    private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline)
-            content()
+private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+        Text(title).font(.headline)
+        content()
+    }
+}
+
+private func switchRow(_ title: String, _ value: Binding<Bool>) -> some View {
+    HStack {
+        Text(title)
+        Spacer()
+        Toggle(title, isOn: value).toggleStyle(.switch).labelsHidden().controlSize(.small)
+    }
+}
+
+private struct TypingCard: View {
+    @ObservedObject var model: ThockModel
+    @ObservedObject var stats: TypingStats
+
+    var body: some View {
+        section("Typing") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 0) {
+                    number(stats.tapsToday.formatted(), "keys today")
+                    number(stats.wpm > 0 ? "\(stats.wpm)" : "–", "wpm now")
+                    number(stats.best > 0 ? "\(stats.best)" : "–", "best wpm")
+                }
+                .padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+                switchRow("Show speed on screen while I type", $model.showSpeed)
+                switchRow("Pop up when I set a new record", $model.celebrateRecords)
+            }
         }
     }
 
-    private func switchRow(_ title: String, _ value: Binding<Bool>) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Toggle(title, isOn: value).toggleStyle(.switch).labelsHidden()
+    private func number(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.system(size: 20, weight: .bold, design: .rounded)).monospacedDigit()
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private struct CleanCard: View {
+    @ObservedObject var cleaner: KeyboardCleaner
+
+    var body: some View {
+        section("Clean my keyboard") {
+            HStack(spacing: 12) {
+                Text("Locks every key for a minute so you can wipe it.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button {
+                    cleaner.start()
+                } label: {
+                    Label("Start", systemImage: "sparkles")
+                }
+                .controlSize(.large)
+            }
         }
     }
 }

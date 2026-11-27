@@ -9,6 +9,7 @@ final class Player {
     private let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: 1)!
     private var down: [Kind: [AVAudioPCMBuffer]] = [:]
     private var up: [Kind: [AVAudioPCMBuffer]] = [:]
+    private var pack = Pack.creamy
     private var rng = Rng(s: UInt64(Date().timeIntervalSince1970))
 
     var volume: Float = 0.6
@@ -41,6 +42,7 @@ final class Player {
         func buffers(_ sounds: [Kind: [[Float]]]) -> [Kind: [AVAudioPCMBuffer]] {
             sounds.mapValues { $0.map(makeBuffer) }
         }
+        pack = bank.pack
         down = buffers(bank.down)
         up = buffers(bank.up)
     }
@@ -59,7 +61,8 @@ final class Player {
         if !engine.isRunning { start() }
         guard engine.isRunning else { return }
         // Each key keeps its own variant, like keys on a real board; only the loudness wobbles.
-        let buffer = set[abs(keyCode * 5 + 3) % set.count]
+        let buffer = set[pack.variant(for: keyCode, count: set.count)]
+        guard buffer.frameLength > 1 else { return }        // this sound is silent (Piano has no key-up sound)
         let v = voices[nextVoice]
         nextVoice = (nextVoice + 1) % voices.count
         v.volume = volume * (0.9 + 0.1 * rng.next())
