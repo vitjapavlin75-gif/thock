@@ -35,7 +35,7 @@ Needs macOS 14 or newer.
 
 The first time, a plain double-click may be blocked because the app isn't signed with an Apple developer ID. Right-click it, choose **Open**, then click **Open**.
 
-If you rebuild the app, macOS treats it as a new app. In Input Monitoring, remove the old Thock with **−** and turn the new one on.
+`build.sh` signs the app with your Apple Development certificate if you have one, so the permission stays after a rebuild. Without a certificate, macOS treats every rebuild as a new app: in Input Monitoring, remove the old Thock with **−** and turn the new one on.
 
 ## Privacy
 

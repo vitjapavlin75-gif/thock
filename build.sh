@@ -27,7 +27,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+# Sign with your Apple Development certificate when you have one, so macOS keeps the
+# Input Monitoring permission across rebuilds. Without one it falls back to ad-hoc signing.
+IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development[^"]*\)".*/\1/p' | head -1)
+codesign --force --sign "${IDENTITY:--}" "$APP" >/dev/null 2>&1 || codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+echo "Signed with: ${IDENTITY:-ad-hoc}"
 echo "Built $APP ($(lipo -archs "$APP/Contents/MacOS/Thock"))"
 ditto -c -k --keepParent "$APP" build/Thock.zip
 echo "Packaged build/Thock.zip ($(du -h build/Thock.zip | cut -f1))"

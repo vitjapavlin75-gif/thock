@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateIcon()
 
         if !startListening() {
+            NSLog("Thock: no Input Monitoring access yet, asking")
             CGRequestListenEventAccess()          // macOS asks once for Input Monitoring
             retryTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -73,6 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @discardableResult
     func startListening() -> Bool {
         if tap != nil { return true }
+        // Without Input Monitoring a tap can still be created, but macOS sends it no keys.
+        guard CGPreflightListenEventAccess() else { return false }
         let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
                                         eventsOfInterest: CGEventMask(mask), callback: tapCallback,
@@ -81,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let src = CFMachPortCreateRunLoopSource(nil, t, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
         CGEvent.tapEnable(tap: t, enable: true)
+        NSLog("Thock: listening to the keyboard (tap enabled: \(CGEvent.tapIsEnabled(tap: t)))")
         return true
     }
 

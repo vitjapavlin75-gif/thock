@@ -28,13 +28,13 @@ final class Player {
         start()
     }
 
+    // Voices may only be started while the engine runs; otherwise AVFoundation aborts the app.
     private func start() {
-        do {
-            if !engine.isRunning { try engine.start() }
-            for v in voices where !v.isPlaying { v.play() }
-        } catch {
-            NSLog("Thock: audio didn't start: \(error)")
+        if !engine.isRunning {
+            do { try engine.start() } catch { NSLog("Thock: audio didn't start: \(error)"); return }
         }
+        guard engine.isRunning else { return }
+        for v in voices where !v.isPlaying { v.play() }
     }
 
     func load(_ bank: Bank) {
@@ -57,6 +57,7 @@ final class Player {
         let k = kind(for: keyCode)
         guard let set = (isUp ? up : down)[k], !set.isEmpty else { return }
         if !engine.isRunning { start() }
+        guard engine.isRunning else { return }
         // Each key keeps its own variant, like keys on a real board; only the loudness wobbles.
         let buffer = set[abs(keyCode * 5 + 3) % set.count]
         let v = voices[nextVoice]
