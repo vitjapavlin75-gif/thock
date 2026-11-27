@@ -75,13 +75,26 @@ func kind(for keyCode: Int) -> Kind {
 enum Pack: String, CaseIterable {
     case creamy, clacky, clicky, typewriter, bubble
 
-    var title: String {
+    var name: String { rawValue.capitalized }
+    var title: String { "\(name): \(blurb)" }
+
+    var blurb: String {
         switch self {
-        case .creamy: return "Creamy: deep, soft thock"
-        case .clacky: return "Clacky: bright plastic clack"
-        case .clicky: return "Clicky: crisp click"
-        case .typewriter: return "Typewriter: with a bell on Return"
-        case .bubble: return "Bubble: soft pops"
+        case .creamy: return "deep, soft thock"
+        case .clacky: return "bright plastic clack"
+        case .clicky: return "crisp click"
+        case .typewriter: return "with a bell on Return"
+        case .bubble: return "soft pops"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .creamy: return "cloud.fill"
+        case .clacky: return "square.grid.3x2.fill"
+        case .clicky: return "cursorarrow.click.2"
+        case .typewriter: return "bell.fill"
+        case .bubble: return "bubbles.and.sparkles.fill"
         }
     }
 

@@ -1,5 +1,5 @@
 import AppKit
-import ServiceManagement
+import SwiftUI
 
 // Thock: plays a satisfying keyboard sound every time you press a key, anywhere on the Mac.
 // It only looks at which key was pressed to pick the sound. Nothing is saved or sent anywhere,
@@ -20,25 +20,13 @@ private let modifierFlag: [Int: CGEventFlags] = [
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    let player = Player()
-    let defaults = UserDefaults.standard
+    let model = ThockModel(player: Player())
+    var player: Player { model.player }
     var statusItem: NSStatusItem!
+    var settingsWindow: NSWindow?
     var tap: CFMachPort?
     var retryTimer: Timer?
     var held = Set<Int>()
-
-    var pack: Pack {
-        get { Pack(rawValue: defaults.string(forKey: "pack") ?? "") ?? .creamy }
-        set { defaults.set(newValue.rawValue, forKey: "pack") }
-    }
-    var enabled: Bool {
-        get { defaults.object(forKey: "enabled") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "enabled"); updateIcon() }
-    }
-    var releaseSounds: Bool {
-        get { defaults.object(forKey: "release") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "release") }
-    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         if let id = Bundle.main.bundleIdentifier,
@@ -46,9 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.terminate(nil); return
         }
         NSApp.setActivationPolicy(.accessory)
-        player.volume = defaults.object(forKey: "volume") as? Float ?? 0.6
-        player.stereo = defaults.object(forKey: "stereo") as? Bool ?? true
-        player.load(Bank(pack))
+        model.onChange = { [weak self] in self?.updateIcon() }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()
@@ -56,17 +42,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
         updateIcon()
 
-        if !startListening() {
+        let listening = startListening()
+        if !listening {
             NSLog("Thock: no Input Monitoring access yet, asking")
             CGRequestListenEventAccess()          // macOS asks once for Input Monitoring
             retryTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.startListening() else { return }
                     self.retryTimer?.invalidate(); self.retryTimer = nil
-                    self.preview()
+                    self.model.preview()
                 }
             }
         }
+        // Show Settings the first time, and whenever Thock can't hear the keyboard yet.
+        if !UserDefaults.standard.bool(forKey: "settingsShown") || !listening {
+            UserDefaults.standard.set(true, forKey: "settingsShown")
+            showSettings()
+        }
+    }
+
+    // Opening Thock again (Applications, Spotlight, Launchpad) brings up Settings.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        showSettings()
+        return false
     }
 
     // MARK: keys
@@ -84,11 +82,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let src = CFMachPortCreateRunLoopSource(nil, t, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
         CGEvent.tapEnable(tap: t, enable: true)
+        model.listening = true
         NSLog("Thock: listening to the keyboard (tap enabled: \(CGEvent.tapIsEnabled(tap: t)))")
         return true
     }
 
     func handle(_ type: CGEventType, _ event: CGEvent) {
+        let enabled = model.enabled, releaseSounds = model.releaseSounds
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
@@ -115,17 +115,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // MARK: menu
+    // MARK: settings window
+
+    @objc func showSettings() {
+        if settingsWindow == nil {
+            let view = SettingsView(model: model,
+                                    openPermission: { [weak self] in self?.openPermission() },
+                                    restart: { [weak self] in self?.restart() },
+                                    quit: { NSApp.terminate(nil) })
+            let host = NSHostingView(rootView: view)
+            let w = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                             backing: .buffered, defer: false)
+            w.title = "Thock Settings"
+            w.titlebarAppearsTransparent = true
+            w.isReleasedWhenClosed = false
+            w.contentView = host
+            w.center()
+            settingsWindow = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: menu bar
 
     func updateIcon() {
         guard let button = statusItem?.button else { return }
         button.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "Thock")
-        button.appearsDisabled = !enabled
+        button.appearsDisabled = !model.enabled
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-
         if tap == nil {
             let warn = NSMenuItem(title: "Thock can't hear your keys yet", action: nil, keyEquivalent: "")
             warn.isEnabled = false
@@ -134,46 +156,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item("Restart Thock", #selector(restart)))
             menu.addItem(.separator())
         }
-
-        let on = item("Sounds On", #selector(toggleEnabled), key: "")
-        on.state = enabled ? .on : .off
+        let on = item("Sounds On", #selector(toggleEnabled))
+        on.state = model.enabled ? .on : .off
         menu.addItem(on)
         menu.addItem(.separator())
-
-        let header = NSMenuItem(title: "Sound", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
         for p in Pack.allCases {
             let i = item(p.title, #selector(choosePack(_:)))
             i.representedObject = p.rawValue
-            i.state = p == pack ? .on : .off
-            i.indentationLevel = 1
+            i.state = p == model.pack ? .on : .off
             menu.addItem(i)
         }
         menu.addItem(.separator())
-
-        let volLabel = NSMenuItem(title: "Volume", action: nil, keyEquivalent: "")
-        volLabel.isEnabled = false
-        menu.addItem(volLabel)
-        let slider = NSSlider(value: Double(player.volume), minValue: 0, maxValue: 1, target: self, action: #selector(volumeChanged(_:)))
-        slider.frame = NSRect(x: 20, y: 2, width: 180, height: 22)
-        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 26))
-        holder.addSubview(slider)
-        let volItem = NSMenuItem()
-        volItem.view = holder
-        menu.addItem(volItem)
-        menu.addItem(.separator())
-
-        let release = item("Sound When Keys Come Back Up", #selector(toggleRelease))
-        release.state = releaseSounds ? .on : .off
-        menu.addItem(release)
-        let stereo = item("Stereo (Left Keys Sound Left)", #selector(toggleStereo))
-        stereo.state = player.stereo ? .on : .off
-        menu.addItem(stereo)
-        let login = item("Start at Login", #selector(toggleLogin))
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(login)
-        menu.addItem(.separator())
+        menu.addItem(item("Settings…", #selector(showSettings), key: ","))
         menu.addItem(item("Quit Thock", #selector(quit), key: "q"))
     }
 
@@ -183,34 +177,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return i
     }
 
-    @objc func toggleEnabled() { enabled.toggle() }
-    @objc func toggleRelease() { releaseSounds.toggle() }
-    @objc func toggleStereo() { player.stereo.toggle(); defaults.set(player.stereo, forKey: "stereo") }
+    @objc func toggleEnabled() { model.enabled.toggle() }
     @objc func quit() { NSApp.terminate(nil) }
 
     @objc func choosePack(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let p = Pack(rawValue: raw) else { return }
-        pack = p
-        player.load(Bank(p))
-        preview()
-    }
-
-    @objc func volumeChanged(_ sender: NSSlider) {
-        player.volume = Float(sender.doubleValue)
-        defaults.set(player.volume, forKey: "volume")
-        if NSApp.currentEvent?.type == .leftMouseUp { player.play(keyCode: 3, up: false) }
-    }
-
-    @objc func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
-        } catch {
-            let a = NSAlert()
-            a.messageText = "Couldn't change Start at Login"
-            a.informativeText = error.localizedDescription
-            a.runModal()
-        }
+        model.pack = p
     }
 
     @objc func openPermission() {
@@ -219,23 +191,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func restart() {
-        let path = Bundle.main.bundlePath
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "sleep 1; open \"$0\"", path]
+        p.arguments = ["-c", "sleep 1; open \"$0\"", Bundle.main.bundlePath]
         try? p.run()
         NSApp.terminate(nil)
-    }
-
-    // A few typed words, so you can hear a sound before choosing it.
-    func preview() {
-        for step in demoTyping().prefix(20) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + step.time) { [weak self] in
-                guard let self else { return }
-                if step.up && !self.releaseSounds { return }
-                self.player.play(keyCode: step.code, up: step.up)
-            }
-        }
     }
 }
 

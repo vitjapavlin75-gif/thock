@@ -14,16 +14,19 @@ Choosing a sound plays a few typed words so you can hear it. Bigger keys (space,
 
 Want to hear them first? The files in `demos/` are recordings of each sound.
 
-## Menu
+## Settings
 
-Click the ⌨︎ in the menu bar for:
+Open Thock again from Applications or Spotlight to get the **Settings** window. It also opens by itself the first time. In it:
 
-- **Sounds On:** a quick mute. The icon turns grey while it's off.
-- **Volume:** the slider.
-- **Sound When Keys Come Back Up:** a quieter second sound when you let go of a key.
+- **The switch at the top:** sounds on or off.
+- **Sound:** click a style to use it and hear a preview. Click the one you're using to hear it again.
+- **Volume:** the slider plays a key sound when you let go.
+- **Sound when keys come back up:** a quieter second sound when you let go of a key.
 - **Stereo:** keys on the left sound a little to the left, keys on the right a little to the right. Best with headphones.
-- **Start at Login**
-- **Quit Thock**
+- **Start Thock when I log in**
+- **Type here to try it:** a box for testing the sound.
+
+The ⌨︎ in the menu bar has a quick on/off, the sound styles, and **Settings…**. If you can't see it, the notch on your MacBook may be hiding it because the menu bar is full, or it may be turned off in **System Settings → Menu Bar**.
 
 ## Install
 
