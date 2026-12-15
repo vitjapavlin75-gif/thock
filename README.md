@@ -37,13 +37,27 @@ The ⌨︎ in the menu bar has a quick on/off, the sound styles, today's key cou
 
 ## Install
 
-Needs macOS 14 or newer.
+Needs macOS 14 or newer. Works on Apple Silicon and Intel Macs.
 
-1. Run `./build.sh`, then drag `build/Thock.app` into Applications (or unzip `build/Thock.zip`).
-2. Open it. macOS asks to let Thock **monitor input from your keyboard**. Click **Open System Settings** and turn **Thock** on under **Privacy & Security → Input Monitoring**.
-3. You'll hear a short demo as soon as it can hear your keys. If nothing happens, click ⌨︎ → **Restart Thock**.
+1. Download **Thock.zip** from the [latest release](https://github.com/vitjapavlin75-gif/thock/releases/latest) and unzip it.
+2. Drag **Thock.app** into your Applications folder.
+3. Open it. The app isn't signed with an Apple developer ID, so macOS blocks it the first time:
+   - **macOS 15 or newer:** click **Done**, then go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Thock.
+   - **macOS 14:** right-click Thock.app, choose **Open**, then click **Open**.
+   - If macOS still refuses, run `xattr -dr com.apple.quarantine /Applications/Thock.app` in Terminal.
+4. macOS asks to let Thock **monitor input from your keyboard**. Click **Open System Settings** and turn **Thock** on under **Privacy & Security → Input Monitoring**.
+5. You'll hear a short demo as soon as it can hear your keys. If nothing happens, click ⌨︎ → **Restart Thock**.
 
-The first time, a plain double-click may be blocked because the app isn't signed with an Apple developer ID. Right-click it, choose **Open**, then click **Open**.
+## Build it yourself
+
+Needs Xcode or the Xcode Command Line Tools (`xcode-select --install`). There are no other dependencies.
+
+```bash
+./build.sh
+open build/Thock.app
+```
+
+This builds `build/Thock.app` for both Apple Silicon and Intel, and `build/Thock.zip` for sharing. The code is in `Sources/` (Swift, AppKit + SwiftUI). The sounds are made in code (`Sources/Synth.swift`), so there are no audio files to ship.
 
 `build.sh` signs the app with your Apple Development certificate if you have one, so the permission stays after a rebuild. Without a certificate, macOS treats every rebuild as a new app: in Input Monitoring, remove the old Thock with **−** and turn the new one on.
 
